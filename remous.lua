@@ -19,6 +19,17 @@
 engine.name = "Remous"
 
 local musicutil = require "musicutil"
+-- the opening screen (splash() further down is a bubble's, at the surface)
+local Opening = include("lib/splash")
+local opening_t0 = nil     -- the opening plays until opening_t0 + Opening.DUR, or a key
+
+local function opening()
+  return opening_t0 ~= nil and util.time() < opening_t0 + Opening.DUR
+end
+local function skip_opening()
+  if opening() then opening_t0 = nil; return true end
+  return false
+end
 
 local DATA = _path.data .. "remous/"
 local DT = 1 / 30
@@ -912,6 +923,11 @@ local function draw_hud()
 end
 
 function redraw()
+  if opening() then
+    Opening.draw(util.time() - opening_t0)
+    screen.update()
+    return
+  end
   screen.clear()
   screen.font_face(1)
   screen.font_size(8)
@@ -926,6 +942,21 @@ end
 
 local function grid_redraw()
   g:all(0)
+  if opening() then
+    -- the opening: an eddy turning in the pool, fading out with it
+    local t = util.time() - opening_t0
+    local fade = util.clamp(Opening.DUR - t, 0, 1)
+    for x = 1, 16 do
+      for y = 1, 8 do
+        local dx, dy = x - 8.5, (y - 4.5) * 1.8
+        local r = math.sqrt(dx * dx + dy * dy)
+        local w = math.sin(math.atan(dy, dx) * 2 - r * 0.8 + t * 6) * 0.5 + 0.5
+        g:led(x, y, math.floor(w * w * 7 * math.exp(-r / 8) * fade + 0.5))
+      end
+    end
+    g:refresh()
+    return
+  end
   for k, lvl in pairs(pool:grid()) do
     g:led((k - 1) % 16 + 1, math.floor((k - 1) / 16) + 1, util.clamp(lvl, 0, 15))
   end
@@ -933,12 +964,14 @@ local function grid_redraw()
 end
 
 g.key = function(x, y, z)
+  if z == 1 and skip_opening() then return end
   if z == 1 then pool:gkey(x, y) end
 end
 
 -- ---------------------------------------------------------------- controls
 
 function enc(n, d)
+  if skip_opening() then return end
   if held[1] then
     if n == 1 then
       params:delta("pool", d)
@@ -966,6 +999,9 @@ function enc(n, d)
 end
 
 function key(n, z)
+  -- the press that skips the opening is not held, and the pools act on a
+  -- release only after a press of their own (a bubble being blown)
+  if z == 1 and n > 1 and skip_opening() then return end
   held[n] = (z == 1)
   if n > 1 then pool:key(n, z, held[1]) end
 end
@@ -1099,10 +1135,13 @@ local function step()
 end
 
 function init()
+  opening_t0 = util.time()
   start_time = util.time()
   pool = pools.stones
   add_params()
   params:bang()
+  -- the pool's name, set up by its param's action, waits for the opening
+  banner_until = util.time() + Opening.DUR + 2.2
   build_notes()
   if not load_state(DATA .. "state.data") then defaults() end
   for _ = 1, 6 do S:add_fish(math.random(20, 108), math.random(SURF + 6, FLOOR - 6), nil, 0.6) end
