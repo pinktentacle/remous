@@ -6,6 +6,7 @@ bubbles that chime when they break at the surface.
 
 ![the stones pool](screenshots/stones.png)
 ![the jellies pool](screenshots/jellies.png)
+![the bubbles pool](screenshots/bubbles.png)
 
 ## Install
 
@@ -25,9 +26,16 @@ bubbles that chime when they break at the surface.
 | K3 | let a creature go · bubbles: hold to blow one |
 | K1 + E2 / E3 | scale / root note |
 
-A stone's height is its note and its shape its sound. Creatures that make
-music grow and multiply; the others tire and fade. A grid, if there is one,
-is the pool itself.
+A stone's height is its note and its shape its sound. Swimmers come in four
+kinds (tetras, angelfish, anglerfish, eels), and each has young of its own
+kind. A jellyfish pulses, and sounds, when the beads on its rim are all lit:
+the bigger it is, the more beads. A vent is a shell in the sand, which opens
+to let each bubble go. Creatures that make music grow and multiply; the
+others tire and fade.
+
+A grid, if there is one (64, 128 or 256), is the pool itself: press a key to
+place a stone or change it, let a jelly go or feed it, blow a bubble; the
+bottom of the grid opens and closes the vents.
 
 ## Licence
 

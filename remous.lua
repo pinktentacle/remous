@@ -14,13 +14,14 @@
 -- K1+E2 scale   K1+E3 root
 -- K1+K2 / K1+K3 clear the pool
 --
--- grid (optional): the pool, 16x8
+-- grid (optional): the pool
 
 engine.name = "Remous"
 
 local musicutil = require "musicutil"
 -- the opening screen (splash() further down is a bubble's, at the surface)
 local Opening = include("lib/splash")
+local Creatures = include("lib/creatures")
 local opening_t0 = nil     -- the opening plays until opening_t0 + Opening.DUR, or a key
 
 local function opening()
@@ -57,6 +58,11 @@ local pool = nil
 local sim, beat_clock = nil, nil
 local drone_at = 0
 local g = grid.connect()
+-- the grid's keys across and down: 8 x 8, 16 x 8 or 16 x 16
+local function grid_size()
+  local c, r = g.cols or 0, g.rows or 0
+  return c > 0 and math.min(c, 16) or 16, r > 0 and math.min(r, 16) or 8
+end
 
 -- ---------------------------------------------------------------- notes
 
@@ -246,12 +252,12 @@ pools.stones = S
 
 local HIT_R, FEED, FEW = 4.5, 0.16, 2
 
-function S:add_fish(x, y, heading, energy)
+function S:add_fish(x, y, heading, energy, kind)
   if #self.fish >= params:get("swimmers") then return nil end
   local h = heading or math.random() * 2 * math.pi
   local m = {
     x = x, y = y, heading = h, cruise = 0.35 + math.random() * 0.55, energy = energy or 0.6,
-    cool = {}, fade = 0, ph = math.random() * 6.28,
+    cool = {}, fade = 0, ph = math.random() * 6.28, kind = kind or Creatures.kind(),
   }
   m.vx, m.vy = math.cos(h) * m.cruise, math.sin(h) * m.cruise
   self.fish[#self.fish + 1] = m
@@ -272,8 +278,9 @@ function S:sound(st, speed)
 end
 
 -- K2 on a stone gives it the next voice; after the last it is lifted.
-function S:touch(x, y)
-  local i = self:stone_at(x, y, 5)
+-- i: the stone meant, false for none; if not given, the one near enough
+function S:touch(x, y, i)
+  if i == nil then i = self:stone_at(x, y, 5) end
   if i then
     local st = self.stones[i]
     if st.kind < #STONE_KINDS then
@@ -352,6 +359,7 @@ function S:step_fish(m, now, crowd)
       if now - (m.cool[st] or 0) > 0.3 then
         m.cool[st] = now
         self:sound(st, speed)
+        m.lit = now_t
         m.energy = m.energy + FEED
       end
     end
@@ -359,7 +367,7 @@ function S:step_fish(m, now, crowd)
   m.heading = math.atan(m.vy, m.vx)
   m.energy = m.energy - params:get("hunger") * crowd * DT
   if m.energy >= 1 then
-    local child = self:add_fish(m.x, m.y, m.heading + math.pi / 2 + (math.random() - 0.5), 0.5)
+    local child = self:add_fish(m.x, m.y, m.heading + math.pi / 2 + (math.random() - 0.5), 0.5, m.kind)
     m.energy = child and 0.5 or 0.8
   elseif m.energy <= 0 then
     m.fade = 1
@@ -423,23 +431,7 @@ function S:draw()
     screen.rect(math.floor(x) - 1, math.floor(y) - 2, 1, 1)
     screen.fill()
   end
-  -- the swimmers: a bright head and a tail that beats as they go
-  for _, m in ipairs(self.fish) do
-    local fade = 1 - m.fade / 18
-    local sp = math.sqrt(m.vx * m.vx + m.vy * m.vy) + 1e-6
-    local dx, dy = m.vx / sp, m.vy / sp
-    local px, py = -dy, dx
-    local len = 3 + util.clamp(m.energy, 0, 1) * 3.5
-    local w = math.sin(now_t * 14 + m.ph) * (0.5 + sp * 0.6)
-    screen.level(math.max(1, math.floor(6 * fade)))
-    screen.move(m.x, m.y)
-    screen.line(m.x - dx * len * 0.5 + px * w * 0.4, m.y - dy * len * 0.5 + py * w * 0.4)
-    screen.line(m.x - dx * len + px * w * 1.3, m.y - dy * len + py * w * 1.3)
-    screen.stroke()
-    screen.level(math.max(1, math.floor((9 + util.clamp(m.energy, 0, 1) * 6) * fade)))
-    ring(m.x, m.y, 1.2)
-    screen.fill()
-  end
+  for _, m in ipairs(self.fish) do Creatures.fish(m, now_t, 1 - m.fade / 18) end
 end
 
 function S:key(n, z, alt)
@@ -463,8 +455,27 @@ function S:key(n, z, alt)
   end
 end
 
-local function cell(x, y, rows)
-  return util.clamp(math.floor(x / 8) + 1, 1, 16) + (util.clamp(math.floor(y / 8) + 1, 1, rows or 8) - 1) * 16
+-- the grid's key over a place in the pool (its rows counted one after the
+-- other), and the middle of a key
+local function cell(x, y, last_row)
+  local cols, rows = grid_size()
+  return util.clamp(math.floor(x * cols / 128) + 1, 1, cols)
+    + (util.clamp(math.floor(y * rows / 64) + 1, 1, last_row or rows) - 1) * cols
+end
+
+local function key_at(x, y)
+  local cols, rows = grid_size()
+  return (x - 0.5) * 128 / cols, (y - 0.5) * 64 / rows
+end
+
+-- which of a pool's things is under a key: the one nearest its middle
+local function under_key(things, px, py)
+  local k, best, bi = cell(px, py), math.huge, nil
+  for i, o in ipairs(things) do
+    local d = (o.x - px) ^ 2 + (o.y - py) ^ 2
+    if d < best and cell(o.x, o.y) == k then best, bi = d, i end
+  end
+  return bi
 end
 
 function S:grid()
@@ -483,7 +494,9 @@ function S:grid()
 end
 
 function S:gkey(x, y)
-  self:touch(util.clamp((x - 0.5) * 8, X0, X1), util.clamp((y - 0.5) * 8, SURF + 3, FLOOR - 1))
+  local px, py = key_at(x, y)
+  px, py = util.clamp(px, X0, X1), util.clamp(py, SURF + 3, FLOOR - 1)
+  self:touch(px, py, under_key(self.stones, px, py) or false)
 end
 
 function S:population() return self:alive(), 8 end
@@ -587,50 +600,7 @@ function J:draw()
   screen.level(7)
   for _, f in ipairs(self.food) do screen.rect(math.floor(f.x), math.floor(f.y), 1, 1) end
   screen.fill()
-  for _, j in ipairs(self.jellies) do
-    local r = j.size * (1 + j.pulse * 0.2)
-    local x, y = j.x, j.y
-    -- tentacles, gathered in by a pulse and trailing after it
-    local n = j.size >= 6 and 4 or 3
-    local len = j.size * 1.7 * (1 - j.pulse * 0.35) + 2
-    screen.level(4)
-    for k = 1, n do
-      local bx = x - r * 0.6 + (k - 1) * (r * 1.2 / (n - 1))
-      screen.move(bx, y + 0.5)
-      for s = 1, 4 do
-        local f = s / 4
-        screen.line(bx + math.sin(now_t * 2.6 + j.ph + k * 1.3 + s) * f * 1.8, y + len * f)
-      end
-      screen.stroke()
-    end
-    if j.pulse > 0.3 then
-      screen.level(math.floor(j.pulse * 6))
-      ring(x, y - r * 0.4, r + 3)
-      screen.stroke()
-    end
-    -- the bell, a darker heart, a frilled rim and a glint
-    screen.level(math.floor(5 + j.pulse * 9))
-    screen.move(x - r, y)
-    screen.arc(x, y, r, math.pi, 2 * math.pi)
-    screen.close()
-    screen.fill()
-    screen.level(2)
-    screen.move(x - r * 0.45, y)
-    screen.arc(x, y, r * 0.45, math.pi, 2 * math.pi)
-    screen.close()
-    screen.fill()
-    screen.level(math.floor(7 + j.pulse * 6))
-    for k = -2, 2 do screen.rect(math.floor(x + k * r * 0.4), math.floor(y), 1, 1) end
-    screen.fill()
-    screen.level(13)
-    screen.rect(math.floor(x - r * 0.5), math.floor(y - r * 0.65), 1, 1)
-    screen.fill()
-    -- how far it is through its count, as a little line above it
-    screen.level(3)
-    screen.move(x - 2, y - r - 3)
-    screen.line(x - 2 + 4 * j.count / self:period(j), y - r - 3)
-    screen.stroke()
-  end
+  for _, j in ipairs(self.jellies) do Creatures.jelly(j, now_t, self:period(j)) end
 end
 
 function J:nearest(x, y, within)
@@ -679,8 +649,9 @@ end
 
 -- A press on a jelly feeds it; anywhere else a new jelly is let go.
 function J:gkey(x, y)
-  local px, py = util.clamp((x - 0.5) * 8, X0, X1), util.clamp((y - 0.5) * 8, SURF + 6, FLOOR - 3)
-  local i = self:nearest(px, py, 7)
+  local px, py = key_at(x, y)
+  px, py = util.clamp(px, X0, X1), util.clamp(py, SURF + 6, FLOOR - 3)
+  local i = under_key(self.jellies, px, py) or self:nearest(px, py, 7)
   if i then
     local j = self.jellies[i]
     self.food[#self.food + 1] = { x = j.x, y = j.y + j.size * 0.6, ph = 0 }
@@ -770,37 +741,11 @@ function B:step()
   end
 end
 
-local function draw_bubble(x, y, r)
-  if r < 1.3 then
-    screen.level(10)
-    screen.rect(math.floor(x), math.floor(y), 1, 1)
-    screen.fill()
-    return
-  end
-  screen.level(1)
-  ring(x, y, r)
-  screen.fill()
-  screen.level(10)
-  ring(x, y, r)
-  screen.stroke()
-  screen.level(15)
-  screen.rect(math.floor(x - r * 0.45), math.floor(y - r * 0.45), 1, 1)
-  screen.fill()
-end
-
 function B:draw()
   for _, v in ipairs(self.vents) do
     local x = v.x
     screen.aa(1)
-    screen.level(math.floor(4 + v.puff * 8))
-    screen.move(x - 4, FLOOR + 2)
-    screen.arc(x, FLOOR + 2, 4, math.pi, 2 * math.pi)
-    screen.close()
-    screen.fill()
-    screen.level(0)
-    screen.move(x, FLOOR - 1)
-    screen.line(x, FLOOR + 2)
-    screen.stroke()
+    Creatures.shell(v, FLOOR)
     -- its count, as dots in the sand
     screen.aa(0)
     for k = 1, v.period do
@@ -811,11 +756,11 @@ function B:draw()
   end
   screen.aa(1)
   for _, b in ipairs(self.bubbles) do
-    draw_bubble(b.x, b.y, b.r + math.sin(now_t * 6 + b.ph) * 0.15)
+    Creatures.bubble(b.x, b.y, b.r + math.sin(now_t * 6 + b.ph) * 0.15)
   end
   if self.blowing then
     local b = self.blowing
-    draw_bubble(b.x, b.y, b.r + math.sin(now_t * 9) * 0.3)
+    Creatures.bubble(b.x, b.y, b.r + math.sin(now_t * 9) * 0.3)
   end
   -- where a vent would go
   screen.aa(0)
@@ -824,9 +769,9 @@ function B:draw()
   screen.fill()
 end
 
-function B:toggle_vent(x)
+function B:toggle_vent(x, within)
   for i, v in ipairs(self.vents) do
-    if math.abs(v.x - x) < 6 then
+    if math.abs(v.x - x) < (within or 6) then
       table.remove(self.vents, i)
       say("vent closed")
       return
@@ -865,27 +810,39 @@ function B:key(n, z, alt)
   end
 end
 
+-- the last row of the water: under it the vents, on the bottom row, or on
+-- the bottom two of sixteen
+local function last_water_row()
+  local _, rows = grid_size()
+  return rows - math.max(1, rows // 8)
+end
+
 function B:grid()
   local cells = {}
+  local cols, rows = grid_size()
+  local last = last_water_row()
   for _, b in ipairs(self.bubbles) do
-    local k = cell(b.x, b.y, 7)
+    local k = cell(b.x, b.y, last)
     cells[k] = math.max(cells[k] or 0, math.floor(3 + b.r))
   end
   for _, v in ipairs(self.vents) do
-    local k = util.clamp(math.floor(v.x / 8) + 1, 1, 16) + 7 * 16
-    cells[k] = math.max(cells[k] or 0, math.floor(6 + v.puff * 9))
+    for row = last, rows - 1 do
+      local k = util.clamp(math.floor(v.x * cols / 128) + 1, 1, cols) + row * cols
+      cells[k] = math.max(cells[k] or 0, math.floor(6 + v.puff * 9))
+    end
   end
   return cells
 end
 
--- The bottom row opens and closes vents; anywhere else lets a bubble go,
--- bigger the lower it starts.
+-- The bottom of the grid opens and closes vents; anywhere else lets a bubble
+-- go, bigger the lower it starts.
 function B:gkey(x, y)
-  local px = util.clamp((x - 0.5) * 8, X0, X1)
-  if y == 8 then
-    self:toggle_vent(px)
+  local px, py = key_at(x, y)
+  px = util.clamp(px, X0, X1)
+  if y > last_water_row() then
+    self:toggle_vent(px, math.max(6, 64 / grid_size() + 0.5))
   else
-    self:emit(px, util.clamp((y - 0.5) * 8, SURF + 4, FLOOR - 2), 1 + (y - 1) * 0.8)
+    self:emit(px, util.clamp(py, SURF + 4, FLOOR - 2), 1 + (py - 4) * 0.1)
   end
 end
 
@@ -941,14 +898,16 @@ function redraw()
 end
 
 local function grid_redraw()
+  local cols, rows = grid_size()
   g:all(0)
   if opening() then
     -- the opening: an eddy turning in the pool, fading out with it
     local t = util.time() - opening_t0
     local fade = util.clamp(Opening.DUR - t, 0, 1)
-    for x = 1, 16 do
-      for y = 1, 8 do
-        local dx, dy = x - 8.5, (y - 4.5) * 1.8
+    for x = 1, cols do
+      for y = 1, rows do
+        -- drawn on sixteen by eight, whatever the grid's size
+        local dx, dy = (x - 0.5) * 16 / cols - 8, ((y - 0.5) * 8 / rows - 4) * 1.8
         local r = math.sqrt(dx * dx + dy * dy)
         local w = math.sin(math.atan(dy, dx) * 2 - r * 0.8 + t * 6) * 0.5 + 0.5
         g:led(x, y, math.floor(w * w * 7 * math.exp(-r / 8) * fade + 0.5))
@@ -958,7 +917,7 @@ local function grid_redraw()
     return
   end
   for k, lvl in pairs(pool:grid()) do
-    g:led((k - 1) % 16 + 1, math.floor((k - 1) / 16) + 1, util.clamp(lvl, 0, 15))
+    g:led((k - 1) % cols + 1, math.floor((k - 1) / cols) + 1, util.clamp(lvl, 0, 15))
   end
   g:refresh()
 end

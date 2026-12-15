@@ -1,9 +1,10 @@
 -- the opening: an eddy in the pool. Specks of the water swirl round it
 -- and unwind into the title, while a jellyfish pulses below, a swimmer
--- brushes a stone that rings, and bubbles rise from a vent and break at
+-- brushes a stone that rings, and bubbles rise from a shell and break at
 -- the surface. Silent; any key skips it.
 
 local Title = include("lib/title")
+local Creatures = include("lib/creatures")
 
 local S = {}
 
@@ -17,7 +18,7 @@ local UNWIND0, UNWIND1 = 0.75, 1.45   -- the specks leave the eddy between these
 local FLY = 0.6
 local DUST = 24                       -- specks that stay specks
 local JX = 19                         -- the jellyfish
-local VENT = 121                      -- the vent the bubbles rise from
+local VENT = 120                      -- the shell the bubbles rise from
 local BUBBLES = { 0.15, 0.7, 1.2, 1.75 }
 local STONE_X, BRUSH = 92, 2.0        -- a stone on the sand, brushed then
 local SUB0 = 2.3
@@ -103,28 +104,24 @@ local function water(t, f)
   screen.stroke()
 end
 
+-- the creatures of the opening, made anew each time it starts
+local jelly_fish, swimmer, shell
+local function creatures(t)
+  if jelly_fish and t >= (jelly_fish.seen or 0) then return end
+  jelly_fish = { x = JX, y = 50, vx = 0, size = 6, pulse = 0, count = 0, ph = 1 }
+  swimmer = { x = -6, y = 41, vx = 1.5, vy = 0, energy = 0.9, ph = 0, kind = "tetra" }
+  shell = { x = VENT, period = 4, count = 0, puff = 0 }
+end
+
 -- a jellyfish rising slowly, its bell beating
 local function jelly(t, f)
+  local j = jelly_fish
   local p = (t / 0.6) % 1
-  local c = math.exp(-p * 6)
-  local y = 50 - t * 1.6
-  local w, h = 6 - 1.6 * c, 4 + 1.2 * c
-  screen.level(lv(4 * f))
-  for k = -1, 1 do
-    local x = JX + k * w * 0.55
-    screen.move(x, y)
-    for j = 1, 4 do screen.line(x + math.sin(t * 4 + j * 1.3 + k) * 1.2, y + j * 2) end
-    screen.stroke()
-  end
-  screen.level(lv(5 * f))
-  screen.move(JX - w, y)
-  screen.curve(JX - w, y - h * 1.3, JX + w, y - h * 1.3, JX + w, y)
-  screen.close()
-  screen.fill()
-  screen.level(lv(11 * f))
-  screen.move(JX - w, y)
-  screen.curve(JX - w, y - h * 1.3, JX + w, y - h * 1.3, JX + w, y)
-  screen.stroke()
+  j.pulse = math.max(0, 1 - p * 1.6)
+  j.count = math.floor(p * 4)
+  j.y = 48 - t * 1.6
+  j.seen = t
+  Creatures.jelly(j, t, 4, f)
 end
 
 -- a stone on the sand: a swimmer brushes it and it rings
@@ -151,27 +148,28 @@ local function stone(t, f)
     else
       y = 50 - (x - STONE_X) * 0.35
     end
-    x, y = math.floor(x), math.floor(y)
-    local wag = (math.sin(t * 22) > 0) and 1 or 0
-    screen.level(lv(6 * f))
-    screen.rect(x - 2, y - 1 + wag, 1, 1)
-    screen.rect(x - 2, y + wag, 1, 1)
-    screen.fill()
-    screen.level(lv(10 * f))
-    screen.rect(x - 1, y, 3, 1)
-    screen.fill()
-    screen.level(lv(14 * f))
-    screen.rect(x + 2, y, 1, 1)
-    screen.fill()
+    local m = swimmer
+    m.vx, m.vy = 1.5, util.clamp(y - m.y, -1, 1) * 0.9
+    m.x, m.y = x, y
+    if a > 0 and not m.lit then m.lit = t end
+    Creatures.fish(m, t, f)
   end
 end
 
--- bubbles from the vent, rising faster as they go; each breaks at the
+-- bubbles from the shell, rising faster as they go; each breaks at the
 -- surface with a few drops thrown up and a ripple either side
 local function bubbles(t, f)
-  screen.level(lv(4 * f))
-  screen.rect(VENT - 2, FLOOR + 1, 5, 1)
-  screen.fill()
+  -- the shell opens a little before each, and shuts after it
+  shell.puff, shell.count = 0, 0
+  for _, b0 in ipairs(BUBBLES) do
+    local a = t - b0
+    if a >= 0 and a < 0.4 then
+      shell.puff = 1 - a / 0.4
+    elseif a < 0 and a > -0.4 and shell.puff == 0 then
+      shell.count = (1 + a / 0.4) * shell.period
+    end
+  end
+  Creatures.shell(shell, FLOOR, f)
   for k, b0 in ipairs(BUBBLES) do
     local a = t - b0
     if a > 0 then
@@ -180,12 +178,7 @@ local function bubbles(t, f)
       if y > SURF + 1 then
         local x = VENT + math.sin(a * 6 + k) * 1.2
         local r = 1.2 + hash(k, 21) + (FLOOR - y) * 0.012
-        screen.level(lv(7 * f))
-        ring(x, y, r)
-        screen.stroke()
-        screen.level(lv(12 * f))
-        screen.rect(math.floor(x - r * 0.5), math.floor(y - r * 0.5), 1, 1)
-        screen.fill()
+        Creatures.bubble(x, y, r, f)
       else
         local pa = a - (FLOOR - 3 - SURF) / v
         if pa < 0.35 then
@@ -234,9 +227,12 @@ function S.draw(t)
       screen.fill()
     end
   end
+  creatures(t)
+  screen.aa(1)
   jelly(t, fade)
   stone(t, fade)
   bubbles(t, fade)
+  screen.aa(0)
   -- the title: each cell a speck of the eddy, unwinding to its place
   for n, c in ipairs(cells) do
     local on = util.clamp((t - c.on) / 0.3, 0, 1)
